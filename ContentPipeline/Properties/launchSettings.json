@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "ContentPipeline": {
+      "commandName": "Project",
+      "environmentVariables": {
+        "FOUNDRY_PROJECT_ENDPOINT": "https://git-hub-series-resource.services.ai.azure.com/api/projects/git-hub-series",
+        "FOUNDRY_MODEL": "gpt-5-mini"
+      }
+    }
+  }
+}
