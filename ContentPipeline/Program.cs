@@ -2,7 +2,9 @@
 using Azure.Identity;
 using ContentPipeline.Agents;
 using ContentPipeline.Models;
+using ContentPipeline.Pipeline;
 using Microsoft.Agents.AI;
+using Microsoft.Agents.AI.Workflows;
 
 var endpoint = Environment.GetEnvironmentVariable("FOUNDRY_PROJECT_ENDPOINT")
     ?? throw new InvalidOperationException("FOUNDRY_PROJECT_ENDPOINT is not set.");
@@ -15,28 +17,33 @@ AIAgent researcher = AgentFactory.CreateResearcher(client, model);
 AIAgent writer = AgentFactory.CreateWriter(client, model);
 AIAgent editor = AgentFactory.CreateEditor(client, model);
 
+var workflow = ContentWorkflow.Build(researcher, writer, editor);
+
 var topic = args.Length > 0
     ? string.Join(' ', args)
     : "How retrieval-augmented generation reduces hallucination";
 
-// 1. Researcher: decides on its own which tools to call
-Console.WriteLine($"=== RESEARCHER: {topic}");
-var notes = (await researcher.RunAsync($"Research this topic for a blog post: {topic}")).Text;
-Console.WriteLine(notes);
+await using StreamingRun run = await InProcessExecution.RunStreamingAsync(workflow, topic);
 
-// 2. Writer: drafts from the notes
-Console.WriteLine("\n=== WRITER");
-var draft = (await writer.RunAsync($"Topic: {topic}\n\nResearch notes:\n{notes}")).Text;
-Console.WriteLine(draft);
+Article? final = null;
+await foreach (WorkflowEvent evt in run.WatchStreamAsync())
+{
+    if (evt is WorkflowOutputEvent output && output.Data is Article article)
+    {
+        final = article;
+    }
+}
 
-// 3. Editor: returns a typed Verdict object (structured output)
-Console.WriteLine("\n=== EDITOR");
-var review = await editor.RunAsync<Verdict>($"Research notes:\n{notes}\n\nDraft:\n{draft}");
-var verdict = review.Result;
+if (final is null)
+{
+    Console.WriteLine("The workflow finished without producing an output.");
+    return;
+}
 
-// Validate in code: anything other than "approve" is treated as "revise"
-var decision = verdict.Decision.Trim().Equals("approve", StringComparison.OrdinalIgnoreCase)
-    ? "approve" : "revise";
-
-Console.WriteLine($"Decision: {decision}");
-Console.WriteLine($"Feedback: {(string.IsNullOrWhiteSpace(verdict.Feedback) ? "(none)" : verdict.Feedback)}");
+Console.WriteLine("\n########## FINAL DRAFT ##########\n");
+Console.WriteLine(final.Draft);
+Console.WriteLine($"\n########## STATUS: {final.Status} | revision requests: {final.Revisions} ##########");
+if (final.Decision == "revise")
+{
+    Console.WriteLine($"Last editor feedback:\n{final.Feedback}");
+}
