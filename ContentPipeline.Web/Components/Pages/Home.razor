@@ -1,0 +1,159 @@
+﻿@page "/"
+@rendermode InteractiveServer
+@using ContentPipeline.Core.Pipeline
+@using ContentPipeline.Models
+@using ContentPipeline.Pipeline
+
+@using Markdig
+@using Microsoft.Agents.AI.Workflows
+@inject PipelineRunner Runner
+
+<PageTitle>Content Pipeline</PageTitle>
+
+<h1>Multi-Agent Content Pipeline</h1>
+<p class="text-muted">
+    Researcher → Writer → Editor, with up to @ContentWorkflow.MaxRevisions revision rounds.
+    Built with Microsoft Agent Framework.
+</p>
+
+<div class="input-group mb-3">
+    <input class="form-control" @bind="topic" placeholder="Blog topic" disabled="@running" />
+    <button class="btn btn-primary" @onclick="RunAsync"
+            disabled="@(running || string.IsNullOrWhiteSpace(topic))">
+        @(running ? "Agents are working..." : "Run pipeline")
+    </button>
+</div>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger">@error</div>
+}
+
+@if (final is not null)
+{
+    if (final.Status == "approved")
+    {
+        <div class="alert alert-success">Approved by the editor after @final.Revisions revision request(s).</div>
+    }
+    else
+    {
+        <div class="alert alert-warning">The editor never approved. This draft needs human review.</div>
+    }
+}
+
+<div class="row">
+    <div class="col-md-7">
+        @if (versions.Count > 0)
+        {
+            <ul class="nav nav-tabs">
+                @for (int i = 0; i < versions.Count; i++)
+                {
+                    var index = i;
+                    <li class="nav-item">
+                        <button class="nav-link @(selected == index ? "active" : "")"
+                                @onclick="() => selected = index">Draft @(index + 1)</button>
+                    </li>
+                }
+            </ul>
+
+            var v = versions[selected];
+            <div class="border border-top-0 p-3">
+                @if (v.Decision == "approve")
+                {
+                    <div class="alert alert-success py-2">Editor: APPROVED</div>
+                }
+                else
+                {
+                    <div class="alert alert-danger py-2">
+                        <strong>Editor: REVISE</strong>
+                        <div style="white-space: pre-wrap">@v.Feedback</div>
+                    </div>
+                }
+                @((MarkupString)Markdown.ToHtml(v.Draft, markdownPipeline))
+            </div>
+        }
+        else if (!running)
+        {
+            <p class="text-muted">Enter a topic and click <strong>Run pipeline</strong>. A run takes 1 to 2 minutes.</p>
+        }
+    </div>
+
+    <div class="col-md-5">
+        <h4>What happened</h4>
+        @foreach (var e in timeline.Entries)
+        {
+            <div class="small mb-1">
+                <code>@e.Time.ToString("HH:mm:ss")</code>
+                <strong>@e.Stage</strong>
+                <span class="text-muted">@e.Detail</span>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private string topic = "How retrieval-augmented generation reduces hallucination";
+    private bool running;
+    private string? error;
+    private TimeLine timeline = new();
+    private readonly List<Article> versions = new();
+    private int selected;
+    private Article? final;
+
+    // DisableHtml: show the model's text as Markdown only, never as raw HTML
+    private static readonly MarkdownPipeline markdownPipeline =
+        new MarkdownPipelineBuilder().DisableHtml().Build();
+
+    private async Task RunAsync()
+    {
+        running = true;
+        error = null;
+        final = null;
+        timeline = new TimeLine();
+        versions.Clear();
+        selected = 0;
+
+        try
+        {
+            final = await Runner.RunAsync(topic, async evt =>
+            {
+                HandleEvent(evt);
+                await InvokeAsync(StateHasChanged);   // push the update to the browser now
+            });
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            running = false;
+        }
+    }
+
+    private void HandleEvent(WorkflowEvent evt)
+    {
+        switch (evt)
+        {
+            case ExecutorInvokedEvent invoked:
+                timeline.Started(invoked.ExecutorId);
+                break;
+            case ExecutorCompletedEvent completed:
+                timeline.Completed(completed.ExecutorId);
+                break;
+            case PipelineLogEvent log:
+                timeline.Add(log.Stage, log.Detail);
+                break;
+            case DraftReviewedEvent reviewed:
+                versions.Add(reviewed.Article);
+                selected = versions.Count - 1;   // jump to the newest draft
+                break;
+            case ExecutorFailedEvent failed:
+                timeline.Add(failed.ExecutorId, $"FAILED: {failed.Data}");
+                break;
+            case WorkflowErrorEvent wfError:
+                timeline.Add("workflow", $"ERROR: {wfError.Exception?.Message}");
+                break;
+        }
+    }
+}

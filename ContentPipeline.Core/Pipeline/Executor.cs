@@ -1,4 +1,5 @@
-﻿using ContentPipeline.Models;
+﻿using ContentPipeline.Core.Pipeline;
+using ContentPipeline.Models;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
 using Microsoft.VisualBasic;
@@ -51,7 +52,7 @@ namespace ContentPipeline.Pipeline
         {
             var review = await agent.RunAsync<Verdict>(
             $"Research notes:\n{article.Notes}\n\nDraft:\n{article.Draft}");
-            var verdict = review.Result;
+            var verdict =   review.Result;
 
             var decision = verdict.Decision.Trim().Equals("approve", StringComparison.OrdinalIgnoreCase)
                 ? "approve" : "revise";
@@ -71,12 +72,17 @@ namespace ContentPipeline.Pipeline
                 var shortFeedback = feedback.Length > 300 ? feedback[..300] + "..." : feedback;
                 await context.AddEventAsync(new PipelineLogEvent("Editor", $"Feedback: {shortFeedback}"));
             }
-            return article with
+
+            var result = article with
             {
                 Decision = decision,
                 Feedback = decision == "approve" ? "" : feedback,
-                Revisions = revisions
+                Revisions = revisions,
+
             };
+
+            await context.AddEventAsync(new DraftReviewedEvent(result));
+            return result;
         }
     }
     internal sealed class FinalizeExecutor() : Executor<Article,Article>("Finalize")

@@ -1,3 +1,6 @@
 <Solution>
+  <Project Path="../ContentPipeline.Core/ContentPipeline.Core.csproj" Id="3f30beac-9aa4-43c6-8192-82bda62ce1d9" />
   <Project Path="ContentPipeline.csproj" />
+   <Project Path="../ContentPipeline.Web/ContentPipeline.Web.csproj" />
+
 </Solution>

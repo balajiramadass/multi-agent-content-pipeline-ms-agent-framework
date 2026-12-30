@@ -12,4 +12,8 @@
     <PackageReference Include="Microsoft.Agents.AI.Workflows" Version="1.29.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\ContentPipeline.Core\ContentPipeline.Core.csproj" />
+  </ItemGroup>
+
 </Project>
