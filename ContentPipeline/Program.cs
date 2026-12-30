@@ -25,12 +25,30 @@ var topic = args.Length > 0
 
 await using StreamingRun run = await InProcessExecution.RunStreamingAsync(workflow, topic);
 
+var timeline = new TimeLine();
 Article? final = null;
+Console.WriteLine("######### TIMELINE #########");
 await foreach (WorkflowEvent evt in run.WatchStreamAsync())
 {
-    if (evt is WorkflowOutputEvent output && output.Data is Article article)
+    switch(evt)
     {
-        final = article;
+        case ExecutorInvokedEvent invoked:
+            timeline.Started(invoked.ExecutorId); break;
+        case ExecutorCompletedEvent completed:
+            timeline.Completed(completed.ExecutorId);
+            break;
+        case PipelineLogEvent log:
+            timeline.Add(log.Stage, log.Detail);
+            break;
+        case ExecutorFailedEvent failed:
+            timeline.Add(failed.ExecutorId, $"FAILED: {failed.Data}");
+            break;
+        case WorkflowErrorEvent error:
+            timeline.Add("workflow", $"ERROR: {error.Exception?.Message}");
+            break;
+        case WorkflowOutputEvent output when output.Data is Article article:
+            final = article;
+            break;
     }
 }
 
@@ -47,3 +65,10 @@ if (final.Decision == "revise")
 {
     Console.WriteLine($"Last editor feedback:\n{final.Feedback}");
 }
+
+Console.WriteLine("\n########## TIME PER AGENT ##########");
+foreach (var (id, took) in timeline.totals)
+{
+    Console.WriteLine($"{id,-10} {took.TotalSeconds,6:F1}s");
+}
+

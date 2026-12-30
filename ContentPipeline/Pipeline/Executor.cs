@@ -1,7 +1,7 @@
 ﻿using ContentPipeline.Models;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
-
+using Microsoft.VisualBasic;
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -13,8 +13,10 @@ namespace ContentPipeline.Pipeline
         public override async ValueTask<Article> HandleAsync(string topic, IWorkflowContext context,
                                                          CancellationToken cancellationToken = default)
         {
-            Console.WriteLine($"[Researcher] researching: {topic}");
+            //Console.WriteLine($"[Researcher] researching: {topic}");
+            await context.AddEventAsync(new PipelineLogEvent("Researcher", $"Researching:{topic}"));
             var response = await agent.RunAsync($"Research this topic for a blog post: {topic}");
+            await context.AddEventAsync(new PipelineLogEvent("Researcher", $"Notes Ready ({response.Text.Length} characters)"));
             return new Article { Topic = topic, Notes = response.Text };
         }
 
@@ -25,7 +27,9 @@ namespace ContentPipeline.Pipeline
         public override async ValueTask<Article> HandleAsync(Article article, IWorkflowContext context, CancellationToken cancellationToken = default)
         {
             bool revising = !string.IsNullOrWhiteSpace(article.Feedback);
-            Console.WriteLine(revising ? $"[Writer] revising draft (round {article.Revisions}" : "[Writer] writing first draft");
+            // Console.WriteLine(revising ? $"[Writer] revising draft (round {article.Revisions}" : "[Writer] writing first draft");
+            await context.AddEventAsync(new PipelineLogEvent("Writer", revising ? $"Revising draft (round {article.Revisions}) using editor feedback"
+     : "Writing first draft"));
             var prompt = $"Topic: {article.Topic}\n\nResearch notes:\n{article.Notes}";
             if (revising)
             {
@@ -34,6 +38,9 @@ namespace ContentPipeline.Pipeline
             }
 
             var response = await agent.RunAsync(prompt);
+            var draft = response.Text;
+            await context.AddEventAsync(new PipelineLogEvent("Writer",
+                $"Draft ready ({draft.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length} words)"));
             return article with { Draft = response.Text };
         }
     }
@@ -50,6 +57,7 @@ namespace ContentPipeline.Pipeline
                 ? "approve" : "revise";
 
             var feedback = verdict.Feedback?.Trim() ?? "";
+
             if (decision == "revise" && feedback.Length == 0)
             {
                 feedback = "The editor asked for a revision but gave no details. " +
@@ -57,8 +65,12 @@ namespace ContentPipeline.Pipeline
             }
 
             var revisions = article.Revisions + (decision == "revise" ? 1 : 0);
-            Console.WriteLine($"[Editor] {decision.ToUpperInvariant()} (revision requests so far: {revisions})");
-
+            await context.AddEventAsync(new PipelineLogEvent("Editor",$"Verdict: {decision.ToUpperInvariant()} (revision requests so far: {revisions})"));
+            if (decision == "revise")
+            {
+                var shortFeedback = feedback.Length > 300 ? feedback[..300] + "..." : feedback;
+                await context.AddEventAsync(new PipelineLogEvent("Editor", $"Feedback: {shortFeedback}"));
+            }
             return article with
             {
                 Decision = decision,
@@ -69,15 +81,17 @@ namespace ContentPipeline.Pipeline
     }
     internal sealed class FinalizeExecutor() : Executor<Article,Article>("Finalize")
     {
-        public override ValueTask<Article> HandleAsync(Article article, IWorkflowContext context,
+        public override async ValueTask<Article> HandleAsync(Article article, IWorkflowContext context,
                                                     CancellationToken cancellationToken = default)
         {
             var final = article with
             {
                 Status = article.Decision == "approve" ? "approved" : "needs_human_review"
             };
-            Console.WriteLine($"[Finalize] status: {final.Status}");
-            return ValueTask.FromResult(final);
+            //Console.WriteLine($"[Finalize] status: {final.Status}");
+            await context.AddEventAsync(new PipelineLogEvent("Finalize", $"Finished with status: {final.Status}"));
+
+            return final;
         }
     }
 }
